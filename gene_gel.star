@@ -104,6 +104,7 @@ def gen_lane(rng, cool):
     for k in range(hh):
         if c + k < LANE_ROWS:
             rows[c + k] = core
+
     # orange glow right around the hot centre
     if c - 1 >= 0:
         rows[c - 1] = scale(GLOW[rnd(rng, len(GLOW))], 85 + rnd(rng, 16))
@@ -113,6 +114,7 @@ def gen_lane(rng, cool):
     down = 4 + rnd(rng, 4)
     walk(rng, rows, c - 2, -1, cool, up, 2)
     walk(rng, rows, c + hh + 1, 1, cool, down, 2)
+
     # a couple of extra bright spots further along the bar
     for _ in range(2):
         if rnd(rng, 100) < 55:

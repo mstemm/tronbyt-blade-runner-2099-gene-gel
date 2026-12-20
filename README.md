@@ -21,3 +21,20 @@ On a Tronbyt server, open the web UI, add/upload an app, and choose `gene_gel.st
 To install from the apps folder instead, copy this whole `gene_gel` folder into it.
 
 `preview.gif` is a simulated preview, not a Pixlet render.
+
+## Tests
+
+The unit tests run `gene_gel.star` in a real Starlark interpreter
+([starlark-pyo3](https://pypi.org/project/starlark-pyo3/)) with Pixlet's `render`,
+`schema` and `time` modules stubbed out, then rasterize every frame to a 64x32 grid
+and check it. A few more tests render the app with the real `pixlet` and check the
+WebP; they are skipped if `pixlet` isn't on your PATH.
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest
+pixlet check --skip-category .
+```
+
+Needs Python 3.11 or newer (your macOS `python3` may be older; Homebrew `python3.11` works). GitHub Actions runs `pixlet check` and the tests on every pull request.
