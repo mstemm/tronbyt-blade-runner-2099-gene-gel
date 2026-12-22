@@ -2,8 +2,9 @@
 
 Pixlet's `render`, `schema` and `time` modules are replaced by small stubs:
 every widget constructor returns a dict of its keyword arguments plus a
-"_kind" key, and `time.now().unix` returns a value the test controls. This lets
-tests call any top-level function in the app and inspect what it returns.
+"_kind" key, and `time.now().unix` and the `canvas` size return values the test
+controls. This lets tests call any top-level function in the app and inspect
+what it returns.
 """
 
 import pathlib
@@ -31,6 +32,11 @@ render = struct(
     Column = _widget("Column"),
     Animation = _widget("Animation"),
 )
+canvas = struct(
+    width = lambda: _canvas()[0],
+    height = lambda: _canvas()[1],
+    is2x = lambda: _canvas()[0] >= 128,
+)
 ''',
     "schema.star": _WIDGET + '''
 schema = struct(
@@ -55,21 +61,29 @@ def _dialect():
 
 
 class Starlark:
-    """An interpreter session with gene_gel.star loadable and a fake clock."""
+    """An interpreter session with gene_gel.star loadable, a fake clock and a fake display."""
 
-    def __init__(self, now=1_700_000_000):
+    def __init__(self, now=1_700_000_000, size=(64, 32), app=None):
         self.now = now
+        self.size = size
+        self.app_src = app  # source to use instead of gene_gel.star
         self._frozen = {}
 
     def _module(self, name, src):
         m = sl.Module()
         m.add_callable("_unix", lambda: self.now)
+        m.add_callable("_canvas", lambda: list(self.size))
         sl.eval(m, sl.parse(name, src, _dialect()), _GLOBALS, sl.FileLoader(self._load))
         return m
 
     def _load(self, name):
         if name not in self._frozen:
-            src = STUBS[name] if name in STUBS else (ROOT / name).read_text()
+            if name in STUBS:
+                src = STUBS[name]
+            elif name == APP and self.app_src is not None:
+                src = self.app_src
+            else:
+                src = (ROOT / name).read_text()
             self._frozen[name] = self._module(name, src).freeze()
         return self._frozen[name]
 
