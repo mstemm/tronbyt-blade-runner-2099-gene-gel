@@ -1,12 +1,18 @@
 # Gene Gel
 
-Tronbyt app for a 64x32 matrix.
+Tronbyt app for a 64x32 matrix, drawn at full resolution on 128x64 (2x) displays.
 
 One cell of the "Genetic Computer Data Wall" animation: two stacked rows of 8 gel
 lanes in a dim steel frame. Each lane is a vertical bar with a white-hot centre,
 a red-orange body and blue or green ends, on black. Lanes fade to new random
 patterns one at a time. 10 second seamless loop; a fresh pattern is drawn on
 every render.
+
+On a 128x64 display the app draws at full resolution rather than being scaled up:
+the frame lines and gaps are twice as thick, each lane is 28 rows tall with finer
+bands, and its outer columns are a little darker so it reads as a glowing tube.
+The manifest sets `supports2x: true` for this, so install the whole folder (or
+render it with `pixlet render . --2x`) rather than the `.star` file on its own.
 
 ![Example View](./preview.gif)
 
