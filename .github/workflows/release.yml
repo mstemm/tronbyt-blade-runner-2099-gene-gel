@@ -1,0 +1,57 @@
+name: Release workflow
+
+# Push a version tag (for example `git tag v1.2.0 && git push origin v1.2.0`)
+# to test that commit and, if the tests pass, publish a GitHub release for it.
+# Tags with a suffix, such as v1.2.0-rc1, are published as pre-releases.
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test tag
+    uses: ./.github/workflows/test.yml
+
+  release:
+    name: Publish release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package the app
+        # Tronbyt needs manifest.yaml next to the .star file for 128x64 support,
+        # so ship all the app's files. Same recipe as a local `make dist`.
+        run: make dist TAG="$TAG"
+
+      - name: Publish GitHub release
+        run: |
+          asset="dist/gene_gel-${TAG}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing its assets."
+            gh release upload "$TAG" "$asset" --clobber
+          else
+            prerelease=()
+            if [[ "$TAG" == *-* ]]; then
+              prerelease=(--prerelease)
+            fi
+            gh release create "$TAG" "$asset" \
+              --verify-tag \
+              --title "Gene Gel $TAG" \
+              --generate-notes \
+              "${prerelease[@]}"
+          fi

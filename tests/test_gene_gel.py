@@ -6,9 +6,10 @@ import pytest
 
 from starlark_env import EMPTY, Starlark, hex_to_rgb, rasterize
 
-WIDTH, HEIGHT = 64, 32
-
 env = Starlark()
+
+# display scale: 1 is a 64 x 32 matrix, 2 is 128 x 64
+SCALES = [1, 2]
 
 
 def const(name):
@@ -23,6 +24,24 @@ STATES = const("STATES")
 BASE = tuple(const("BASE"))
 FRAME = const("FRAME")
 FRAME_DIM = const("FRAME_DIM")
+EDGE_PCT = const("EDGE_PCT")
+
+
+class Layout:
+    """Where things should be on a display of scale s."""
+
+    def __init__(self, s):
+        self.s = s
+        self.width, self.height = 64 * s, 32 * s
+        self.lane_rows = LANE_ROWS * s
+        inner = 62 * s
+        self.widths = [(i + 1) * inner // LANES - i * inner // LANES for i in range(LANES)]
+        # (first column, drawn width) of each lane; the s columns after it are a gap
+        self.lanes = [(s + sum(self.widths[:c]), self.widths[c] - s) for c in range(LANES)]
+        self.lane_tops = [s, 17 * s]
+        self.frame_rows = list(range(0, s)) + list(range(15 * s, 16 * s)) + list(range(31 * s, 32 * s))
+        self.dim_rows = list(range(16 * s, 17 * s))
+        self.lane_ys = [y for top in self.lane_tops for y in range(top, top + self.lane_rows)]
 
 
 def is_cool(rgb):
@@ -31,17 +50,17 @@ def is_cool(rgb):
     return rgb[1] > rgb[0] or rgb[2] > rgb[0]
 
 
-def gen_lane(seed, cool):
+def gen_lane(seed, cool, s=1):
     rows = env.eval(
-        'load("gene_gel.star", "gen_lane")\nrng = [%d]\ngen_lane(rng, %d)' % (seed, cool)
+        'load("gene_gel.star", "gen_lane")\nrng = [%d]\ngen_lane(rng, %d, %d)' % (seed, cool, s)
     )
     return [tuple(c) for c in rows]
 
 
 @functools.lru_cache(maxsize=None)
-def render_app(now=1_700_000_000, **config):
-    """Run main(config) at a given clock time; returns (root, frames as pixel grids)."""
-    root = Starlark(now=now).call("main", dict(config))
+def render_app(now=1_700_000_000, s=1, **config):
+    """Run main(config) at a clock time on a display of scale s; returns (root, frames as pixel grids)."""
+    root = Starlark(now=now, size=(64 * s, 32 * s)).call("main", dict(config))
     grids = [rasterize(f) for f in root["child"]["children"]]
     return root, grids
 
@@ -115,32 +134,54 @@ def test_blend_rows_endpoints_and_midpoint():
 # ---- lane generation -------------------------------------------------------
 
 
+@pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize("seed", range(50))
-def test_gen_lane_shape_and_colours(seed):
-    rows = gen_lane(seed, 55)
-    assert len(rows) == LANE_ROWS
+def test_gen_lane_shape_and_colours(seed, s):
+    rows = gen_lane(seed, 55, s)
+    assert len(rows) == LANE_ROWS * s
     for c in rows:
         assert len(c) == 3
         assert all(0 <= v <= 255 for v in c)
-    # there is always a lit bar, and its centre (rows 5-9) is lit
+    # there is always a lit bar, and its centre (rows 5-9 at 1x) is lit
     lit = [i for i, c in enumerate(rows) if c != BASE]
-    assert len(lit) >= 4
-    assert any(rows[i] != BASE for i in range(5, 10))
+    assert len(lit) >= 4 * s
+    assert any(rows[i] != BASE for i in range(5 * s, 10 * s))
 
 
-def test_gen_lane_is_deterministic_for_a_seed():
-    assert gen_lane(123, 55) == gen_lane(123, 55)
-    assert gen_lane(123, 55) != gen_lane(124, 55)
+@pytest.mark.parametrize("s", SCALES)
+def test_gen_lane_is_deterministic_for_a_seed(s):
+    assert gen_lane(123, 55, s) == gen_lane(123, 55, s)
+    assert gen_lane(123, 55, s) != gen_lane(124, 55, s)
 
 
-def test_gen_lane_without_cool_ends_is_all_warm():
+@pytest.mark.parametrize("s", SCALES)
+def test_gen_lane_without_cool_ends_is_all_warm(s):
     for seed in range(100):
-        assert not any(is_cool(c) for c in gen_lane(seed, 0)), seed
+        assert not any(is_cool(c) for c in gen_lane(seed, 0, s)), seed
 
 
-def test_gen_lane_with_cool_ends_shows_blue_or_green():
-    lanes = [gen_lane(seed, 100) for seed in range(100)]
+@pytest.mark.parametrize("s", SCALES)
+def test_gen_lane_with_cool_ends_shows_blue_or_green(s):
+    lanes = [gen_lane(seed, 100, s) for seed in range(100)]
     assert sum(any(is_cool(c) for c in lane) for lane in lanes) > 50
+
+
+def bands(rows):
+    """Lengths of the runs of identical rows."""
+    runs = [1]
+    for a, b in zip(rows, rows[1:]):
+        if a == b:
+            runs[-1] += 1
+        else:
+            runs.append(1)
+    return runs
+
+
+def test_gen_lane_at_2x_has_finer_bands_than_upscaled_1x():
+    # an upscaled 1x lane would only ever have bands of even height
+    lanes = [gen_lane(seed, 55, 2) for seed in range(50)]
+    odd = sum(1 for lane in lanes for b in bands(lane) if b % 2)
+    assert odd > 100
 
 
 # ---- lane timing -----------------------------------------------------------
@@ -190,89 +231,123 @@ def test_lane_widget_draws_the_rows(seed):
     assert [hex_to_rgb(r[0]) for r in grid] == rows
 
 
+@pytest.mark.parametrize("seed", range(10))
+def test_lane_widget_at_2x_has_darker_edges(seed):
+    rows = gen_lane(seed, 55, 2)
+    grid = rasterize(env.call("lane_widget", rows, 14, 2))
+    assert len(grid) == LANE_ROWS * 2
+    assert all(len(r) == 14 for r in grid)
+    for y, c in enumerate(rows):
+        dim = tuple(v * EDGE_PCT // 100 for v in c)
+        assert [hex_to_rgb(p) for p in grid[y]] == [dim] + [c] * 12 + [dim]
+
+
 # ---- main ------------------------------------------------------------------
 
 
-def test_main_renders_full_animation():
-    root, grids = render_app()
+@pytest.mark.parametrize("s", SCALES)
+def test_main_renders_full_animation(s):
+    lay = Layout(s)
+    root, grids = render_app(s=s)
     assert root["_kind"] == "Root"
     assert root["child"]["_kind"] == "Animation"
     assert len(grids) == FRAMES
     for g in grids:
-        assert len(g) == HEIGHT
-        assert all(len(row) == WIDTH for row in g)
+        assert len(g) == lay.height
+        assert all(len(row) == lay.width for row in g)
 
 
-def test_frame_layout():
-    _, grids = render_app()
+@pytest.mark.parametrize("s", SCALES)
+def test_frame_layout(s):
+    lay = Layout(s)
+    _, grids = render_app(s=s)
     for g in grids:
-        assert all(g[y][0] == FRAME and g[y][WIDTH - 1] == FRAME for y in range(HEIGHT))
-        for y in (0, 15, 31):
-            assert all(c == FRAME for c in g[y][1:-1])
-        assert all(c == FRAME_DIM for c in g[16][1:-1])
+        for x in list(range(s)) + list(range(lay.width - s, lay.width)):
+            assert all(g[y][x] == FRAME for y in range(lay.height))
+        for y in lay.frame_rows:
+            assert all(c == FRAME for c in g[y][s:-s])
+        for y in lay.dim_rows:
+            assert all(c == FRAME_DIM for c in g[y][s:-s])
 
 
-def test_lanes_are_separated_by_black_gaps():
-    widths = [(i + 1) * 62 // LANES - i * 62 // LANES for i in range(LANES)]
-    gap_cols = [1 + sum(widths[: i + 1]) - 1 for i in range(LANES)]
-    _, grids = render_app()
+@pytest.mark.parametrize("s", SCALES)
+def test_lanes_are_separated_by_black_gaps(s):
+    lay = Layout(s)
+    gap_cols = [x0 + w + k for x0, w in lay.lanes for k in range(s)]
+    _, grids = render_app(s=s)
     for g in grids:
         for x in gap_cols:
-            for y in list(range(1, 15)) + list(range(17, 31)):
+            for y in lay.lane_ys:
                 assert g[y][x] == EMPTY
 
 
-def test_loop_is_seamless():
-    _, grids = render_app()
+@pytest.mark.parametrize("s", SCALES)
+def test_lanes_fill_their_space(s):
+    lay = Layout(s)
+    _, grids = render_app(s=s)
+    for g in grids:
+        for x0, w in lay.lanes:
+            for y in lay.lane_ys:
+                assert EMPTY not in g[y][x0:x0 + w]
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_loop_is_seamless(s):
+    _, grids = render_app(s=s)
     assert grids[0] == grids[-1]
 
 
-def test_every_lane_changes_during_the_loop():
-    widths = [(i + 1) * 62 // LANES - i * 62 // LANES for i in range(LANES)]
-    _, grids = render_app()
-    for c in range(LANES):
-        x0 = 1 + sum(widths[:c])
-        for top in (1, 17):
+@pytest.mark.parametrize("s", SCALES)
+def test_every_lane_changes_during_the_loop(s):
+    lay = Layout(s)
+    _, grids = render_app(s=s)
+    for x0, w in lay.lanes:
+        for top in lay.lane_tops:
             looks = {
-                tuple(tuple(g[y][x0:x0 + widths[c] - 1]) for y in range(top, top + LANE_ROWS))
+                tuple(tuple(g[y][x0:x0 + w]) for y in range(top, top + lay.lane_rows))
                 for g in grids
             }
             # STATES looks, plus the in-between frames of each fade
-            assert len(looks) >= STATES, (c, top)
+            assert len(looks) >= STATES, (x0, top)
 
 
-def test_same_time_gives_same_wall_and_new_time_gives_new_wall():
-    _, a = render_app(now=1_700_000_000)
-    _, b = render_app(now=1_700_000_000)
-    _, c = render_app(now=1_700_000_001)
+@pytest.mark.parametrize("s", SCALES)
+def test_same_time_gives_same_wall_and_new_time_gives_new_wall(s):
+    _, a = render_app(now=1_700_000_000, s=s)
+    _, b = render_app(now=1_700_000_000, s=s)
+    _, c = render_app(now=1_700_000_001, s=s)
     assert a == b
     assert a != c
 
 
+@pytest.mark.parametrize("s", SCALES)
 @pytest.mark.parametrize(
     "speed, delay", [("slow", 150), ("normal", 100), ("fast", 70), ("bogus", 100), (None, 100)]
 )
-def test_speed_sets_frame_delay(speed, delay):
+def test_speed_sets_frame_delay(speed, delay, s):
     config = {} if speed is None else {"speed": speed}
-    root, _ = render_app(**config)
+    root, _ = render_app(s=s, **config)
     assert root["delay"] == delay
 
 
-def cool_fraction(grids):
+def cool_fraction(grids, lay):
     lit = cool = 0
     for g in grids:
-        for row in g[1:15] + g[17:31]:
-            for c in row[1:-1]:
-                rgb = hex_to_rgb(c)
-                if rgb != BASE:
-                    lit += 1
-                    cool += is_cool(rgb)
+        for y in lay.lane_ys:
+            for x0, w in lay.lanes:
+                for c in g[y][x0:x0 + w]:
+                    rgb = hex_to_rgb(c)
+                    if rgb != BASE:
+                        lit += 1
+                        cool += is_cool(rgb)
     return cool / lit
 
 
-def test_warm_colors_setting_has_fewer_cool_pixels():
-    show = sum(cool_fraction(render_app(now=t, colors="show")[1]) for t in range(5))
-    warm = sum(cool_fraction(render_app(now=t, colors="warm")[1]) for t in range(5))
+@pytest.mark.parametrize("s", SCALES)
+def test_warm_colors_setting_has_fewer_cool_pixels(s):
+    lay = Layout(s)
+    show = sum(cool_fraction(render_app(now=t, s=s, colors="show")[1], lay) for t in range(5))
+    warm = sum(cool_fraction(render_app(now=t, s=s, colors="warm")[1], lay) for t in range(5))
     assert warm < show / 2
 
 

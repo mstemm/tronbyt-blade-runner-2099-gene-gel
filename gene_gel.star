@@ -1,21 +1,23 @@
 """
 Applet: Gene Gel
 Summary: One panel of a sci-fi DNA data wall
-Description: A genetic-computer panel: 16 gel-electrophoresis lanes (two stacked rows of eight). Each lane is a vertical bar with a white-hot centre, red-orange body and blue or green ends on black, like the data wall in Blade Runner 2099. Lanes re-randomise one at a time. Built for a 64x32 matrix.
+Description: A genetic-computer panel: 16 gel-electrophoresis lanes (two stacked rows of eight). Each lane is a vertical bar with a white-hot centre, red-orange body and blue or green ends on black, like the data wall in Blade Runner 2099. Lanes re-randomise one at a time. Built for 64x32 matrices, and drawn at full resolution on 128x64.
 Author: Claude
 """
 
-load("render.star", "render")
+load("render.star", "canvas", "render")
 load("schema.star", "schema")
 load("time.star", "time")
 
-# ---- geometry (64 x 32 matrix) -------------------------------------------
-# col 0 and col 63 are the frame; the 62 columns inside are shared by 8 lanes
-# (each lane keeps its last column black as a gap).
-# rows 0, 15, 16, 31 are frame lines; rows 1-14 and 17-30 hold the lanes.
+# ---- geometry ----------------------------------------------------------------
+# On a 64 x 32 matrix: col 0 and col 63 are the frame; the 62 columns inside are
+# shared by 8 lanes (each lane keeps its last column black as a gap).
+# Rows 0, 15, 16, 31 are frame lines; rows 1-14 and 17-30 hold the lanes.
+# On a 128 x 64 matrix every frame line and gap is 2 pixels and each lane is
+# 28 rows tall, so the bands inside a lane come out finer.
 LANES = 8
-LANE_ROWS = 14
-INNER_W = 62
+LANE_ROWS = 14  # rows per lane on 64 x 32
+INNER_W = 62  # columns inside the frame on 64 x 32
 
 # ---- animation timing ------------------------------------------------------
 FRAMES = 100  # frames per loop (seamless)
@@ -45,6 +47,8 @@ SPOT = [HOT, YELLOW, AMBER, WHITE]
 GLOW = [AMBER, ORANGE, ORANGE]
 COOL_END = [BLUE, BLUE, BLUE, GREEN, GREEN, CYAN, VIOLET]
 
+EDGE_PCT = 60  # brightness of a lane's outer columns at 2x
+
 DIGITS = "0123456789abcdef"
 HEX = [DIGITS[i // 16] + DIGITS[i % 16] for i in range(256)]
 
@@ -61,17 +65,19 @@ def hexc(c):
 def scale(c, pct):
     return (c[0] * pct // 100, c[1] * pct // 100, c[2] * pct // 100)
 
-def walk(rng, rows, start, step, cool, reach, dist0):
+def walk(rng, rows, start, step, cool, reach, dist0, s):
     # paint one half of a lane outward from the hot centre: red/orange body first,
-    # then the end, which is often blue / green. Runs of 1-2 rows, now and then a dim gap.
+    # then the end, which is often blue / green. Runs of 1-2 rows (1-4 at 2x),
+    # now and then a dim one-row gap.
+    n = len(rows)
     y = start
     dist = dist0
-    for _ in range(LANE_ROWS):
-        if y < 0 or y >= LANE_ROWS or dist > reach:
+    for _ in range(n):
+        if y < 0 or y >= n or dist > reach:
             break
-        run = 1 + rnd(rng, 2)
+        run = 1 + rnd(rng, 2 * s)
         gap = 10
-        if dist <= 3:
+        if dist <= 3 * s:
             col = scale(BODY[rnd(rng, len(BODY))], 62 + rnd(rng, 35))
             gap = 30
         elif rnd(rng, 100) < cool:
@@ -82,43 +88,49 @@ def walk(rng, rows, start, step, cool, reach, dist0):
                 base = ORANGE
             col = scale(base, 40 + rnd(rng, 26))
         for _ in range(run):
-            if y < 0 or y >= LANE_ROWS or dist > reach:
+            if y < 0 or y >= n or dist > reach:
                 break
             rows[y] = col
             y += step
             dist += 1
-        if rnd(rng, 100) < 32 and y >= 0 and y < LANE_ROWS:
+        if rnd(rng, 100) < 32 and y >= 0 and y < n:
             rows[y] = scale(col, gap)
             y += step
             dist += 1
 
-def gen_lane(rng, cool):
-    # one "look" for a lane: LANE_ROWS colours, top to bottom (a vertical bar)
-    rows = [BASE] * LANE_ROWS
-    c = 5 + rnd(rng, 4)  # row of the hot centre
-    hh = 1 + rnd(rng, 2)
+def gen_lane(rng, cool, s = 1):
+    # one "look" for a lane: LANE_ROWS * s colours, top to bottom (a vertical bar).
+    # s is the display scale: 1 on 64 x 32, 2 on 128 x 64.
+    n = LANE_ROWS * s
+    rows = [BASE] * n
+    c = 5 * s + rnd(rng, 4 * s)  # row of the hot centre
+    hh = s + rnd(rng, 2 * s)
     if rnd(rng, 100) < 22:
         core = scale(AMBER, 90 + rnd(rng, 11))  # some lanes have no white-hot core
     else:
         core = scale(HOT_CORE[rnd(rng, len(HOT_CORE))], 92 + rnd(rng, 9))
     for k in range(hh):
-        if c + k < LANE_ROWS:
+        if c + k < n:
             rows[c + k] = core
 
     # orange glow right around the hot centre
-    if c - 1 >= 0:
-        rows[c - 1] = scale(GLOW[rnd(rng, len(GLOW))], 85 + rnd(rng, 16))
-    if c + hh < LANE_ROWS:
-        rows[c + hh] = scale(GLOW[rnd(rng, len(GLOW))], 85 + rnd(rng, 16))
-    up = 4 + rnd(rng, 4)
-    down = 4 + rnd(rng, 4)
-    walk(rng, rows, c - 2, -1, cool, up, 2)
-    walk(rng, rows, c + hh + 1, 1, cool, down, 2)
+    glow = scale(GLOW[rnd(rng, len(GLOW))], 85 + rnd(rng, 16))
+    for k in range(1, s + 1):
+        if c - k >= 0:
+            rows[c - k] = glow
+    glow = scale(GLOW[rnd(rng, len(GLOW))], 85 + rnd(rng, 16))
+    for k in range(s):
+        if c + hh + k < n:
+            rows[c + hh + k] = glow
+    up = (4 + rnd(rng, 4)) * s
+    down = (4 + rnd(rng, 4)) * s
+    walk(rng, rows, c - s - 1, -1, cool, up, s + 1, s)
+    walk(rng, rows, c + hh + s, 1, cool, down, s + 1, s)
 
     # a couple of extra bright spots further along the bar
     for _ in range(2):
         if rnd(rng, 100) < 55:
-            r = rnd(rng, LANE_ROWS)
+            r = rnd(rng, n)
             if rows[r] != BASE:
                 rows[r] = scale(SPOT[rnd(rng, len(SPOT))], 85 + rnd(rng, 16))
     return rows
@@ -139,7 +151,7 @@ def lane_view(ts, f):
 
 def blend_rows(a, b, t):
     out = []
-    for i in range(LANE_ROWS):
+    for i in range(len(a)):
         ca = a[i]
         cb = b[i]
         out.append((
@@ -149,7 +161,7 @@ def blend_rows(a, b, t):
         ))
     return out
 
-def lane_widget(rows, vw):
+def strip(rows, vw):
     # one box per run of identical rows
     kids = []
     start = 0
@@ -159,6 +171,14 @@ def lane_widget(rows, vw):
             kids.append(render.Box(width = vw, height = i - start, color = hexc(rows[start])))
             start = i
     return render.Column(children = kids)
+
+def lane_widget(rows, vw, s = 1):
+    # a lane vw pixels wide. At 2x and up its outer columns are a little darker,
+    # so the lane reads as a glowing tube.
+    if s == 1 or vw < 3:
+        return strip(rows, vw)
+    edge = strip([scale(c, EDGE_PCT) for c in rows], 1)
+    return render.Row(children = [edge, strip(rows, vw - 2), edge])
 
 # ---- app -------------------------------------------------------------------
 def main(config):
@@ -173,9 +193,12 @@ def main(config):
     for _ in range(8):
         rnd(rng, 2)
 
+    # 1 on a 64 x 32 matrix, 2 on 128 x 64: every line, gap and lane row is s pixels
+    s = max(1, min(canvas.width() // 64, canvas.height() // 32))
+    inner_w = INNER_W * s
     widths = []
     for i in range(LANES):
-        widths.append((i + 1) * INNER_W // LANES - i * INNER_W // LANES)
+        widths.append((i + 1) * inner_w // LANES - i * inner_w // LANES)
 
     # every lane (8 top + 8 bottom) gets a few looks and the frames at which it switches
     slot = (FRAMES - 1) // STATES
@@ -185,17 +208,17 @@ def main(config):
         states = []
         ts = []
         for j in range(STATES):
-            states.append(gen_lane(rng, cool))
+            states.append(gen_lane(rng, cool, s))
             ts.append(j * slot + 1 + rnd(rng, slot - FADE - 1))
         all_states.append(states)
         all_ts.append(ts)
 
-    edge = render.Box(width = 1, height = 32, color = FRAME)
+    edge = render.Box(width = s, height = 32 * s, color = FRAME)
     lines = []
     dims = []
     for c in range(LANES):
-        lines.append(render.Box(width = widths[c], height = 1, color = FRAME))
-        dims.append(render.Box(width = widths[c], height = 1, color = FRAME_DIM))
+        lines.append(render.Box(width = widths[c], height = s, color = FRAME))
+        dims.append(render.Box(width = widths[c], height = s, color = FRAME_DIM))
 
     cache = {}
     frames = []
@@ -209,10 +232,10 @@ def main(config):
                 if t == 0:
                     key = lane * STATES + cur
                     if key not in cache:
-                        cache[key] = lane_widget(all_states[lane][cur], widths[c] - 1)
+                        cache[key] = lane_widget(all_states[lane][cur], widths[c] - s, s)
                     col.append(cache[key])
                 else:
-                    col.append(lane_widget(blend_rows(all_states[lane][prev], all_states[lane][cur], t), widths[c] - 1))
+                    col.append(lane_widget(blend_rows(all_states[lane][prev], all_states[lane][cur], t), widths[c] - s, s))
                 if panel == 0:
                     col.append(lines[c])
                     col.append(dims[c])

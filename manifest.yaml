@@ -2,5 +2,6 @@
 id: gene-gel
 name: Gene Gel
 summary: Sci-Fi DNA data wall panel
-desc: One panel of a genetic computer data wall - two rows of eight vertical lanes, each with a white-hot centre, red-orange body and blue or green ends on black, re-randomising lane by lane. Built for a 64x32 matrix.
+desc: One panel of a genetic computer data wall - two rows of eight vertical lanes, each with a white-hot centre, red-orange body and blue or green ends on black, re-randomising lane by lane. Built for 64x32 matrices, drawn at full resolution on 128x64.
 author: Claude
+supports2x: true
