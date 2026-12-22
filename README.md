@@ -44,3 +44,20 @@ pixlet check --skip-category .
 ```
 
 Needs Python 3.11 or newer (your macOS `python3` may be older; Homebrew `python3.11` works). GitHub Actions runs `pixlet check` and the tests on every pull request.
+
+## Releasing
+
+Push a version tag, for example:
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The release workflow runs the same checks and tests as pull requests on the tagged commit. If they pass, it
+publishes a GitHub release with generated notes and a `gene_gel-<tag>.zip` of the app's files (at the top level of the zip, with no folder).
+Tags with a suffix, like `v1.0.0-rc1`, become pre-releases.
+
+To build the same zip locally, run `make dist` (or `make dist REF=v1.0.0` for a tag).
+It packages the files as committed, not your working tree, and the same commit always
+gives the same zip. `make clean` removes `dist/`.
